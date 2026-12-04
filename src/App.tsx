@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ClipboardPaste, Download, FileSearch, KeyRound, ShieldAlert, Users } from "lucide-react";
 import { attachBalances, isFunded } from "@/lib/balance";
 import { EXPORT_FILENAME, findingsTxt } from "@/lib/export";
-import { crawlRepos, listAccountRepos, looksLikeRepoBatch, parseRepoLinks, type CrawlProgress } from "@/lib/repos";
+import { crawlRepos, listAccountRepos, looksLikeRepoBatch, parseRepoLinks, statusSummary, type CrawlProgress } from "@/lib/repos";
 import { exportTextFile } from "@/lib/share-export";
 import { forgetToken, loadToken, saveToken, tokenMode, type TokenMode } from "@/lib/token";
 import { MAX_FILE_BYTES, bytesToText, isFundedFinding, scanTexts, type Finding, type Hit } from "@/lib/scan";
@@ -263,15 +263,19 @@ export default function App() {
             });
           },
         });
+        const summary = statusSummary(crawled.statuses);
         if (crawled.files.length === 0) {
           setFindings([]);
-          setWarnings(crawled.warnings);
+          setWarnings([summary, ...crawled.warnings].filter(Boolean));
           setProgress(null);
-          setStatus(`No scannable files from ${refs.length} repo${refs.length === 1 ? "" : "s"}.${notes}`);
+          const why = crawled.rateLimited
+            ? " GitHub's hourly limit was hit mid-scan — try again later or add a token."
+            : "";
+          setStatus(`${summary} No matching files to scan.${why}${notes}`);
           setBusy(false);
           return;
         }
-        await finishScan(crawled.files, notes, crawled.warnings, [...merged.values()]);
+        await finishScan(crawled.files, ` ${summary}${notes}`, [summary, ...crawled.warnings].filter(Boolean), [...merged.values()]);
         return;
       }
     }
@@ -353,14 +357,15 @@ export default function App() {
         });
       },
     });
+    const summary = statusSummary(crawled.statuses);
     if (!crawled.files.length) {
-      setWarnings([...listed.warnings, ...crawled.warnings]);
+      setWarnings([summary, ...listed.warnings, ...crawled.warnings].filter(Boolean));
       setProgress(null);
-      setStatus(`No scannable files in ${listed.repos.length} repos.`);
+      setStatus(`${summary} No matching files to scan.`);
       setBusy(false);
       return;
     }
-    await finishScan(crawled.files, "", [...listed.warnings, ...crawled.warnings], [...merged.values()]);
+    await finishScan(crawled.files, ` ${summary}`, [summary, ...listed.warnings, ...crawled.warnings].filter(Boolean), [...merged.values()]);
   }
 
   function onSaveToken() {
