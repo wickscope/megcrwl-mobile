@@ -12,6 +12,8 @@ export type CrawlProgress = {
   repoTotal: number;
   repoLabel: string;
   filesFetched: number;
+  /** 0–100 when repoTotal > 0 */
+  percent: number;
   message: string;
 };
 
@@ -196,7 +198,7 @@ export async function listAccountRepos(
   if (token) {
     // Probe whether this token's user matches
     const me = await ghJson<{ login?: string }>("https://api.github.com/user", fetchImpl, token, (m) =>
-      opts.onProgress?.({ phase: "wait", repoIndex: 0, repoTotal: 0, repoLabel: "", filesFetched: 0, message: m }),
+      opts.onProgress?.({ phase: "wait", repoIndex: 0, repoTotal: 0, repoLabel: "", filesFetched: 0, percent: 0, message: m }),
     );
     if (me.ok && me.body?.login && me.body.login.toLowerCase() === user.toLowerCase()) {
       url = "https://api.github.com/user/repos?per_page=100&affiliation=owner,collaborator,organization_member&sort=updated";
@@ -212,13 +214,14 @@ export async function listAccountRepos(
     opts.onProgress?.({
       phase: "list",
       repoIndex: repos.length,
-      repoTotal: repos.length,
+      repoTotal: Math.max(repos.length, 1),
       repoLabel: user,
       filesFetched: 0,
+      percent: 0,
       message: `Listing repos for ${user} (page ${page}, ${repos.length} so far)…`,
     });
     const res = await ghJson<any[]>(url, fetchImpl, token, (m) =>
-      opts.onProgress?.({ phase: "wait", repoIndex: repos.length, repoTotal: repos.length, repoLabel: user, filesFetched: 0, message: m }),
+      opts.onProgress?.({ phase: "wait", repoIndex: repos.length, repoTotal: Math.max(repos.length, 1), repoLabel: user, filesFetched: 0, percent: 0, message: m }),
     );
     if (res.status === 404) {
       // Try org
@@ -266,6 +269,8 @@ export async function crawlRepos(
     maxFilesPerRepo?: number;
     maxFilesTotal?: number;
     onProgress?: (p: CrawlProgress) => void;
+    /** Called after each repo's files are fetched (for live findings count / early results). */
+    onRepoComplete?: (info: { ref: RepoRef; files: FetchedFile[]; repoIndex: number; repoTotal: number }) => void | Promise<void>;
   } = {},
 ): Promise<CrawlResult> {
   const fetchImpl = opts.fetchImpl ?? fetch;
@@ -278,28 +283,37 @@ export async function crawlRepos(
   const slice = refs.slice(0, maxRepos);
   if (refs.length > maxRepos) warnings.push(`Only the first ${maxRepos} repos were crawled.`);
 
-  const onWait = (m: string) =>
+  const onWait = (m: string) => {
     opts.onProgress?.({
       phase: "wait",
       repoIndex: 0,
       repoTotal: slice.length,
       repoLabel: "",
       filesFetched: files.length,
+      percent: 0,
       message: m,
     });
+  };
 
   let reposOk = 0;
+  const emit = (phase: CrawlProgress["phase"], repoIndex: number, repoLabel: string, message: string) => {
+    const repoTotal = slice.length;
+    const percent = repoTotal <= 0 ? 0 : phase === "done" ? 100 : Math.min(99, Math.round((reposOk / repoTotal) * 100));
+    opts.onProgress?.({
+      phase,
+      repoIndex,
+      repoTotal,
+      repoLabel,
+      filesFetched: files.length,
+      percent,
+      message,
+    });
+  };
+
   for (let i = 0; i < slice.length; i++) {
     const ref = slice[i];
     const label = `${ref.owner}/${ref.repo}`;
-    opts.onProgress?.({
-      phase: "resolve",
-      repoIndex: i + 1,
-      repoTotal: slice.length,
-      repoLabel: label,
-      filesFetched: files.length,
-      message: `Resolving ${label} (${i + 1}/${slice.length})…`,
-    });
+    emit("resolve", i + 1, label, `Resolving ${label} (${i + 1}/${slice.length})…`);
 
     let branch = ref.defaultBranch;
     if (!branch) {
@@ -320,14 +334,7 @@ export async function crawlRepos(
       branch = meta.body.default_branch;
     }
 
-    opts.onProgress?.({
-      phase: "tree",
-      repoIndex: i + 1,
-      repoTotal: slice.length,
-      repoLabel: label,
-      filesFetched: files.length,
-      message: `Listing ${label}…`,
-    });
+    emit("tree", i + 1, label, `Listing ${label}…`);
 
     const tree = await ghJson<GhTree>(
       `https://api.github.com/repos/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}/git/trees/${encodeURIComponent(branch)}?recursive=1`,
@@ -347,20 +354,15 @@ export async function crawlRepos(
       .slice(0, maxFilesPerRepo);
 
     let gotAny = false;
+    const repoBatch: FetchedFile[] = [];
     for (const node of candidates) {
       if (files.length >= maxFilesTotal) {
         warnings.push(`Stopped after ${maxFilesTotal} files.`);
+        emit("done", slice.length, label, `Stopped after ${maxFilesTotal} files.`);
         return { files, warnings, reposTried: slice.length, reposOk, historyNote: HISTORY_NOTE };
       }
       const path = node.path!;
-      opts.onProgress?.({
-        phase: "files",
-        repoIndex: i + 1,
-        repoTotal: slice.length,
-        repoLabel: label,
-        filesFetched: files.length,
-        message: `Fetching ${label} · ${files.length} files · repo ${i + 1}/${slice.length}`,
-      });
+      emit("files", i + 1, label, `Fetching ${label} · ${files.length} files · repo ${i + 1}/${slice.length}`);
       try {
         // Prefer Contents API when token present (private raw URLs need auth); else raw.githubusercontent.com
         let buf: Uint8Array | null = null;
@@ -391,7 +393,9 @@ export async function crawlRepos(
         if (!buf || buf.length > MAX_FILE_BYTES) continue;
         const text = bytesToText(buf);
         if (text === null) continue;
-        files.push({ name: `${label}/${path}`, text, branch });
+        const fetched = { name: `${label}/${path}`, text, branch };
+        files.push(fetched);
+        repoBatch.push(fetched);
         gotAny = true;
       } catch {
         /* skip */
@@ -399,16 +403,11 @@ export async function crawlRepos(
     }
     if (gotAny) reposOk += 1;
     else warnings.push(`${label}: no scannable files on default branch.`);
+    await opts.onRepoComplete?.({ ref, files: repoBatch, repoIndex: i + 1, repoTotal: slice.length });
+    emit("files", i + 1, label, `Done ${label} · ${reposOk}/${slice.length} repos · ${files.length} files`);
   }
 
-  opts.onProgress?.({
-    phase: "done",
-    repoIndex: slice.length,
-    repoTotal: slice.length,
-    repoLabel: "",
-    filesFetched: files.length,
-    message: `Fetched ${files.length} file${files.length === 1 ? "" : "s"} from ${reposOk} repo${reposOk === 1 ? "" : "s"}.`,
-  });
+  emit("done", slice.length, "", `Fetched ${files.length} file${files.length === 1 ? "" : "s"} from ${reposOk} repo${reposOk === 1 ? "" : "s"}.`);
 
   return { files, warnings, reposTried: slice.length, reposOk, historyNote: HISTORY_NOTE };
 }
