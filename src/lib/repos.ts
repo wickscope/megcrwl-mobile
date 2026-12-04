@@ -298,7 +298,9 @@ export async function crawlRepos(
   let reposOk = 0;
   const emit = (phase: CrawlProgress["phase"], repoIndex: number, repoLabel: string, message: string) => {
     const repoTotal = slice.length;
-    const percent = repoTotal <= 0 ? 0 : phase === "done" ? 100 : Math.min(99, Math.round((reposOk / repoTotal) * 100));
+    // Count finished repos; while working on one, credit half a step so the bar moves on long runs.
+    const units = phase === "done" ? repoTotal : reposOk + (repoIndex > reposOk ? 0.5 : 0);
+    const percent = repoTotal <= 0 ? 0 : phase === "done" ? 100 : Math.min(99, Math.round((units / repoTotal) * 100));
     opts.onProgress?.({
       phase,
       repoIndex,
