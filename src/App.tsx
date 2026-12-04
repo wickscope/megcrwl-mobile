@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ClipboardPaste, Download, FileSearch, KeyRound, ShieldAlert, Users } from "lucide-react";
 import { attachBalances, isFunded } from "@/lib/balance";
 import { EXPORT_FILENAME, findingsTxt } from "@/lib/export";
-import { crawlRepos, listAccountRepos, looksLikeRepoBatch, parseRepoLinks } from "@/lib/repos";
+import { crawlRepos, listAccountRepos, looksLikeRepoBatch, parseRepoLinks, type CrawlProgress } from "@/lib/repos";
 import { exportTextFile } from "@/lib/share-export";
 import { forgetToken, loadToken, saveToken, tokenMode, type TokenMode } from "@/lib/token";
 import { MAX_FILE_BYTES, bytesToText, isFundedFinding, scanTexts, type Finding, type Hit } from "@/lib/scan";
@@ -10,6 +10,41 @@ import { MAX_FILE_BYTES, bytesToText, isFundedFinding, scanTexts, type Finding, 
 const CHAIN: Record<string, string> = { bitcoin: "BTC", ethereum: "ETH", solana: "SOL" };
 const short = (s: string) => (s.length > 28 ? `${s.slice(0, 12)}…${s.slice(-10)}` : s);
 const tick = () => new Promise<void>((r) => setTimeout(r, 0));
+
+type ProgressState = {
+  percent: number;
+  repoIndex: number;
+  repoTotal: number;
+  repoLabel: string;
+  findings: number;
+  message: string;
+};
+
+function ProgressBar({ progress }: { progress: ProgressState }) {
+  const total = Math.max(progress.repoTotal, 0);
+  const done = Math.min(progress.repoIndex, total);
+  const label =
+    total > 0
+      ? `${Math.min(done, total)} / ${total} repos`
+      : progress.message;
+  return (
+    <div className="flex flex-col gap-2 border border-border bg-surface p-3" role="status" aria-live="polite">
+      <div className="flex items-baseline justify-between gap-3 text-sm">
+        <span className="font-medium text-fg">{label}</span>
+        <span className="tabular-nums text-primary">{progress.percent}%</span>
+      </div>
+      <div className="h-2 w-full overflow-hidden bg-bg" aria-hidden>
+        <div className="h-full bg-primary transition-[width] duration-300" style={{ width: `${Math.max(0, Math.min(100, progress.percent))}%` }} />
+      </div>
+      <p className="truncate font-mono text-xs text-muted">{progress.repoLabel ? progress.repoLabel : "…"}</p>
+      <p className="text-xs text-muted">
+        {progress.findings} finding{progress.findings === 1 ? "" : "s"} so far
+        {progress.message ? <span className="text-muted"> · {progress.message}</span> : null}
+      </p>
+    </div>
+  );
+}
+
 
 function balanceText(h: Hit): string {
   const b = h.balance;
@@ -110,6 +145,7 @@ function Card({ f }: { f: Finding }) {
 export default function App() {
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<ProgressState | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [findings, setFindings] = useState<Finding[] | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
@@ -129,24 +165,47 @@ export default function App() {
     setRemember(tokenMode() === "local");
   }, []);
 
-  async function finishScan(files: { name: string; text: string; branch?: string }[], notes: string, extraWarnings: string[] = []) {
-    setStatus("Scanning on this device…");
-    await tick();
-    const report = scanTexts(files);
-    let list = report.findings;
-    setWarnings([...extraWarnings, ...report.warnings]);
+
+  function applyCrawlProgress(p: CrawlProgress, findingsCount: number) {
+    setProgress({
+      percent: p.percent,
+      repoIndex: p.phase === "done" ? p.repoTotal : Math.max(0, p.repoIndex),
+      repoTotal: p.repoTotal,
+      repoLabel: p.repoLabel,
+      findings: findingsCount,
+      message: p.message,
+    });
+    setStatus(p.message);
+  }
+
+  async function finishScan(files: { name: string; text: string; branch?: string }[], notes: string, extraWarnings: string[] = [], alreadyScanned?: Finding[]) {
+    let list = alreadyScanned ?? [];
+    if (!alreadyScanned) {
+      setStatus("Scanning on this device…");
+      setProgress((prev) => prev ? { ...prev, message: "Scanning on this device…" } : { percent: 95, repoIndex: 0, repoTotal: 0, repoLabel: "", findings: 0, message: "Scanning on this device…" });
+      await tick();
+      const report = scanTexts(files);
+      list = report.findings;
+      setWarnings([...extraWarnings, ...report.warnings]);
+    } else {
+      setWarnings((w) => [...extraWarnings, ...w]);
+    }
     if (list.length === 0) {
       setFindings([]);
+      setProgress(null);
       setStatus(`Nothing found in ${files.length} file${files.length === 1 ? "" : "s"}.${notes}`);
       setBusy(false);
       return;
     }
     setFindings(list);
+    setProgress((prev) => prev ? { ...prev, percent: 98, findings: list.length, message: "Checking public balances…" } : null);
     setStatus("Checking public balances (addresses only)…");
     try {
       await attachBalances(list, {
-        onProgress: (d, t) => {
-          setStatus(`Checking public balances ${d}/${t}`);
+        onProgress: (d, total) => {
+          const pct = total ? 98 + Math.round((d / total) * 2) : 99;
+          setProgress((prev) => prev ? { ...prev, percent: Math.min(99, pct), findings: list.length, message: `Balances ${d}/${total}` } : null);
+          setStatus(`Checking public balances ${d}/${total}`);
           setFindings([...list]);
         },
       });
@@ -156,6 +215,7 @@ export default function App() {
     list = [...list].sort((a, b) => Number(isFundedFinding(b)) - Number(isFundedFinding(a)));
     setFindings(list);
     const urgent = list.filter(isFundedFinding).length;
+    setProgress(null);
     setStatus(`${list.length} secret${list.length === 1 ? "" : "s"} · ${urgent} urgent (funded/active).${notes}`);
     setBusy(false);
   }
@@ -164,6 +224,7 @@ export default function App() {
     setBusy(true);
     setFindings(null);
     setWarnings([]);
+    setProgress(null);
     const notes = skipped.length ? ` ${skipped.length} skipped.` : "";
     const token = loadToken() || undefined;
 
@@ -171,24 +232,50 @@ export default function App() {
       const joined = files.map((f) => f.text).join("\n");
       if (looksLikeRepoBatch(joined)) {
         const refs = parseRepoLinks(joined);
-        setStatus(`Found ${refs.length} repo link${refs.length === 1 ? "" : "s"}. Fetching…`);
+        setStatus(`Found ${refs.length} repo${refs.length === 1 ? "" : "s"} in list. Fetching…`);
+        setProgress({ percent: 0, repoIndex: 0, repoTotal: refs.length, repoLabel: "", findings: 0, message: "Starting…" });
         await tick();
+        const merged = new Map<string, Finding>();
         const crawled = await crawlRepos(refs, {
           token,
-          onProgress: (p) => setStatus(p.message),
+          onProgress: (p) => applyCrawlProgress(p, merged.size),
+          onRepoComplete: ({ files: repoFiles, repoIndex, repoTotal, ref }) => {
+            if (!repoFiles.length) return;
+            const report = scanTexts(repoFiles);
+            for (const f of report.findings) {
+              const existing = merged.get(f.id);
+              if (!existing) merged.set(f.id, f);
+              else {
+                for (const s of f.sources) {
+                  if (!existing.sources.some((x) => x.file === s.file && x.line === s.line)) existing.sources.push(s);
+                }
+              }
+            }
+            const list = [...merged.values()].sort((a, b) => Number(isFundedFinding(b)) - Number(isFundedFinding(a)));
+            setFindings(list);
+            setProgress({
+              percent: repoTotal ? Math.min(99, Math.round((repoIndex / repoTotal) * 100)) : 0,
+              repoIndex,
+              repoTotal,
+              repoLabel: `${ref.owner}/${ref.repo}`,
+              findings: merged.size,
+              message: `${merged.size} finding${merged.size === 1 ? "" : "s"} · repo ${repoIndex}/${repoTotal}`,
+            });
+          },
         });
-        const warnNote = crawled.warnings.length ? "" : "";
         if (crawled.files.length === 0) {
           setFindings([]);
           setWarnings(crawled.warnings);
+          setProgress(null);
           setStatus(`No scannable files from ${refs.length} repo${refs.length === 1 ? "" : "s"}.${notes}`);
           setBusy(false);
           return;
         }
-        await finishScan(crawled.files, notes + warnNote, crawled.warnings);
+        await finishScan(crawled.files, notes, crawled.warnings, [...merged.values()]);
         return;
       }
     }
+    setProgress({ percent: 50, repoIndex: 0, repoTotal: 0, repoLabel: "", findings: 0, message: "Scanning local files…" });
     await finishScan(files, notes);
   }
 
@@ -222,30 +309,58 @@ export default function App() {
     setBusy(true);
     setFindings(null);
     setWarnings([]);
+    setProgress({ percent: 0, repoIndex: 0, repoTotal: 0, repoLabel: login, findings: 0, message: `Listing repos for ${login}…` });
     const token = loadToken() || undefined;
     setStatus(`Listing repos for ${login}…`);
     const listed = await listAccountRepos(login, {
       token,
-      onProgress: (p) => setStatus(p.message),
+      onProgress: (p) => applyCrawlProgress(p, 0),
     });
     if (!listed.repos.length) {
       setWarnings(listed.warnings);
+      setProgress(null);
       setStatus(`No repos found for ${login}.`);
       setBusy(false);
       return;
     }
     setStatus(`Found ${listed.repos.length} repos. Fetching files…`);
+    setProgress({ percent: 0, repoIndex: 0, repoTotal: listed.repos.length, repoLabel: "", findings: 0, message: `Found ${listed.repos.length} repos` });
+    const merged = new Map<string, Finding>();
     const crawled = await crawlRepos(listed.repos, {
       token,
-      onProgress: (p) => setStatus(p.message),
+      onProgress: (p) => applyCrawlProgress(p, merged.size),
+      onRepoComplete: ({ files: repoFiles, repoIndex, repoTotal, ref }) => {
+        if (!repoFiles.length) return;
+        const report = scanTexts(repoFiles);
+        for (const f of report.findings) {
+          const existing = merged.get(f.id);
+          if (!existing) merged.set(f.id, f);
+          else {
+            for (const s of f.sources) {
+              if (!existing.sources.some((x) => x.file === s.file && x.line === s.line)) existing.sources.push(s);
+            }
+          }
+        }
+        const list = [...merged.values()].sort((a, b) => Number(isFundedFinding(b)) - Number(isFundedFinding(a)));
+        setFindings(list);
+        setProgress({
+          percent: repoTotal ? Math.min(99, Math.round((repoIndex / repoTotal) * 100)) : 0,
+          repoIndex,
+          repoTotal,
+          repoLabel: `${ref.owner}/${ref.repo}`,
+          findings: merged.size,
+          message: `${merged.size} finding${merged.size === 1 ? "" : "s"} · repo ${repoIndex}/${repoTotal}`,
+        });
+      },
     });
     if (!crawled.files.length) {
       setWarnings([...listed.warnings, ...crawled.warnings]);
+      setProgress(null);
       setStatus(`No scannable files in ${listed.repos.length} repos.`);
       setBusy(false);
       return;
     }
-    await finishScan(crawled.files, "", [...listed.warnings, ...crawled.warnings]);
+    await finishScan(crawled.files, "", [...listed.warnings, ...crawled.warnings], [...merged.values()]);
   }
 
   function onSaveToken() {
@@ -282,7 +397,7 @@ export default function App() {
       <main className="mx-auto flex w-full max-w-2xl flex-col gap-4 px-4 pb-16 pt-10">
         <h1 className="font-display text-4xl leading-none tracking-tight text-primary sm:text-6xl">megCRWL</h1>
         <p className="text-sm text-muted">
-          Find leaked wallet secrets in <span className="text-fg">your own</span> GitHub repos (any account) so you can patch them. Full phrases and keys are shown on this device only.
+          Import a <span className="text-fg">.txt</span> with <span className="text-fg">one of your repos per line</span> (<span className="font-mono text-xs">owner/repo</span> or a GitHub URL). megCRWL fetches those repos and shows full secrets so you can patch them. Any account works.
         </p>
 
         <input
@@ -315,7 +430,7 @@ export default function App() {
             className="inline-flex min-h-11 items-center justify-center gap-2 border border-border bg-surface px-3 text-sm text-fg disabled:opacity-60"
           >
             <ClipboardPaste className="size-4" aria-hidden />
-            Paste links
+            Paste list
           </button>
           <button
             type="button"
@@ -354,12 +469,12 @@ export default function App() {
               autoComplete="off"
               autoCorrect="off"
               spellCheck={false}
-              placeholder={"https://github.com/any-owner/any-repo\nother-acct/another-repo"}
+              placeholder={"owner/repo-one\nowner/repo-two\nhttps://github.com/other-acct/repo-three"}
               className="w-full border border-border bg-surface p-3 font-mono text-sm text-fg"
-              aria-label="Repo links"
+              aria-label="One repo per line"
             />
             <button type="button" onClick={() => void onPaste()} disabled={!pasted.trim() || busy} className="min-h-11 bg-primary px-3 text-sm font-medium text-bg disabled:opacity-50">
-              Scan pasted links
+              Scan list
             </button>
           </div>
         ) : null}
@@ -417,9 +532,10 @@ export default function App() {
 
         <p className="flex items-start gap-2 text-xs text-muted">
           <ShieldAlert className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
-          Secrets stay in this browser. Only derived public addresses are sent to public explorers for balance checks. Export contains live secrets — delete it after patching. Default-branch tip only (not full git history).
+          Primary input: a TXT list, one repo per line. Secrets stay in this browser. Only derived public addresses hit public explorers. Export contains live secrets — delete after patching. Default-branch tip only (not full git history).
         </p>
 
+        {progress && busy ? <ProgressBar progress={progress} /> : null}
         <div className="min-h-5 text-sm text-muted" aria-live="polite">
           {status}
         </div>

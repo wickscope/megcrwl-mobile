@@ -46,6 +46,15 @@ describe("scan", () => {
     assert.equal(scanTexts([{ name: "links.txt", text: batch }]).findings.length, 0);
     assert.equal(looksLikeRepoBatch(batch), true);
   });
+
+  it("imports a TXT with one owner/repo per line as a repo batch", () => {
+    const batch = "synth-owner/alpha\nother-acct/beta\nthird/gamma\n";
+    assert.equal(looksLikeRepoBatch(batch), true);
+    assert.deepEqual(
+      parseRepoLinks(batch).map((r) => `${r.owner}/${r.repo}`),
+      ["synth-owner/alpha", "other-acct/beta", "third/gamma"],
+    );
+  });
 });
 
 describe("repo links", () => {

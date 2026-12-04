@@ -8,7 +8,7 @@ Browser port of [wickscope/megcrwl](https://github.com/wickscope/megcrwl). Same 
 
 ## How to use
 
-1. **Scan** — upload a `.txt`/`.csv` of `https://github.com/owner/repo` or `owner/repo` lines (any owners), **or** paste links, **or** “Scan account” to list every repo for a username/org (paginated past 1200+).
+1. **Scan** — primary input is a `.txt` with **one repo per line** (`owner/repo` or `https://github.com/owner/repo`, any accounts). Upload that file, or paste the same list. Optional: “Scan account” to list every repo for a username/org (paginated past 1200+).
 2. Optional **GitHub token** — paste a fine-grained, read-only Contents token in the app. Stored only on your device (`localStorage` if you check Remember, else `sessionStorage`). Never committed. Use **Forget token** to clear it. Needed for private repos and higher rate limits.
 3. Results show the **full secret**, type, repo, path, line, GitHub link, and derived addresses. Funded/active addresses sort first (URGENT).
 4. **Export TXT** — full details (secrets included). iOS share sheet / download / copy. **Delete the file after patching.**
