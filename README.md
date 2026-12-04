@@ -26,3 +26,13 @@ npm ci && npm test && npm run build
 ```
 
 GitHub Actions deploys `dist/` to Pages on push to `main`.
+
+
+## Reliability (public repos)
+
+- **One API call per repo.** Uses the `HEAD` ref for the tree and `raw.githubusercontent.com` for files (raw does not count against the API limit), so a 30-repo batch uses ~30 of the 60/hour unauthenticated calls instead of 60.
+- **Auto-waits** on GitHub rate limits and resumes (progress shows "Waiting for GitHub rate limit").
+- **Follows truncated trees** on large repos by walking subtrees.
+- **Robust list parsing**: BOM, CRLF (Windows TXT), `.git`, trailing slash, `http/https/www`, `tree/`·`blob/` URLs, quotes, comments.
+- **Per-repo status** summary (e.g. "30 repos: 28 scanned, 2 private/not found") — a batch never shows a bare "0" when repos were skipped.
+- Same detectors and file coverage as the PC CLI; verified mobile finds everything the CLI finds on a synthetic multi-file-type set. Private repos are skipped quietly (the PC version handles those).

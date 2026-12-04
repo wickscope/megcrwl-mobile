@@ -74,16 +74,13 @@ https://github.com/carol/stuff.git
   it("crawls via mocked API and surfaces the full secret + path", async () => {
     const fakeFetch = (async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.includes("api.github.com/repos/synth-owner/synth-repo") && !url.includes("/git/trees") && !url.includes("/contents/")) {
-        return new Response(JSON.stringify({ default_branch: "main", private: false }), { status: 200 });
-      }
-      if (url.includes("/git/trees/main")) {
+      if (url.includes("/git/trees/HEAD")) {
         return new Response(
           JSON.stringify({ truncated: false, tree: [{ path: "wallet/seed.txt", type: "blob", size: 80 }] }),
           { status: 200 },
         );
       }
-      if (url.includes("raw.githubusercontent.com/synth-owner/synth-repo/main/wallet/seed.txt")) {
+      if (url.includes("raw.githubusercontent.com/synth-owner/synth-repo/HEAD/wallet/seed.txt")) {
         return new Response(`mnemonic: ${ABANDON}\n`, { status: 200 });
       }
       return new Response("missing", { status: 404 });
