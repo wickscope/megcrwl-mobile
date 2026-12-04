@@ -1,10 +1,17 @@
 # megCRWL (mobile)
 
-Scan wallet backups on your phone or desktop. Pick files (or paste text) and megCRWL finds wallet secrets, derives the public addresses, and checks their balances. **Files and keys never leave your device and are never displayed.** Only derived public addresses are sent to public explorers.
+Scan wallet backups on your phone or desktop — or upload a list of **GitHub repo links from any account**, and megCRWL fetches those public repos and scans them with the same detectors as the Linux CLI.
 
 Live: https://wickscope.github.io/megcrwl-mobile/
 
-This is the browser port of the Python CLI [wickscope/megcrwl](https://github.com/wickscope/megcrwl). It reuses the CLI's detection rules and was checked against it: on the CLI's sample backups it finds the same wallets and every address the CLI derives.
+This is the browser port of the Python CLI [wickscope/megcrwl](https://github.com/wickscope/megcrwl).
+
+## What it does
+
+1. **Backup files / paste** — same as the CLI: scan local text for wallet secrets, derive public addresses, check balances.
+2. **Repo link batch** — upload or paste a `.txt` / `.csv` of `https://github.com/owner/repo` (or `owner/repo`) lines. Any owner works; it is not limited to wickscope. Public files matching the CLI’s extensions are fetched and scanned on your device.
+
+**Export TXT** writes `addresses.txt` (addresses only, one per line). On iPhone it opens the share sheet; otherwise it downloads or copies.
 
 ## What it finds
 
@@ -12,9 +19,9 @@ Bitcoin WIF and mini keys, BIP39 mnemonics (12 to 24 words, with a nearby labell
 
 ## Privacy and secrets
 
-- Everything runs in the browser. There is no server, no account and no API key anywhere in the app or repo.
-- Secrets are held in memory only while scanning, then dropped. Results and the CSV export contain public addresses only.
-- Balance checks use public endpoints (mempool.space and blockstream.info for Bitcoin, publicnode for Ethereum and Solana). Public endpoints are rate limited, so a very large scan may show "unavailable" for some addresses. If heavier use is ever needed, put an RPC key in a server-side proxy, never in this client.
+- Secrets are held in memory only while scanning, then dropped. Results and the TXT export contain public addresses only.
+- No API key is shipped in this app. Public GitHub fetches use the unauthenticated API (rate limited). Private repos are skipped.
+- Balance checks use public endpoints (mempool.space / blockstream.info, publicnode for Ethereum and Solana).
 
 ## Develop
 
@@ -24,4 +31,4 @@ npm test
 npm run build   # static build into dist/
 ```
 
-GitHub Actions (`.github/workflows/pages.yml`) tests, builds and deploys to GitHub Pages on every push to `main`. Pages must be enabled once under Settings → Pages → Source: GitHub Actions.
+GitHub Actions (`.github/workflows/pages.yml`) tests, builds and deploys to GitHub Pages on every push to `main`.
