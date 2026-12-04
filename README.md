@@ -1,34 +1,28 @@
 # megCRWL (mobile)
 
-Scan wallet backups on your phone or desktop — or upload a list of **GitHub repo links from any account**, and megCRWL fetches those public repos and scans them with the same detectors as the Linux CLI.
+Find leaked wallet secrets **in your own GitHub repos** (any account — you may have many) so you can identify wallets, move funds, and scrub the files.
 
 Live: https://wickscope.github.io/megcrwl-mobile/
 
-This is the browser port of the Python CLI [wickscope/megcrwl](https://github.com/wickscope/megcrwl).
+Browser port of [wickscope/megcrwl](https://github.com/wickscope/megcrwl). Same detectors: BIP39 / Electrum seeds, WIF / mini / ETH hex / Solana keys, xprv/xpub, keystores, watch addresses.
 
-## What it does
+## How to use
 
-1. **Backup files / paste** — same as the CLI: scan local text for wallet secrets, derive public addresses, check balances.
-2. **Repo link batch** — upload or paste a `.txt` / `.csv` of `https://github.com/owner/repo` (or `owner/repo`) lines. Any owner works; it is not limited to wickscope. Public files matching the CLI’s extensions are fetched and scanned on your device.
+1. **Scan** — upload a `.txt`/`.csv` of `https://github.com/owner/repo` or `owner/repo` lines (any owners), **or** paste links, **or** “Scan account” to list every repo for a username/org (paginated past 1200+).
+2. Optional **GitHub token** — paste a fine-grained, read-only Contents token in the app. Stored only on your device (`localStorage` if you check Remember, else `sessionStorage`). Never committed. Use **Forget token** to clear it. Needed for private repos and higher rate limits.
+3. Results show the **full secret**, type, repo, path, line, GitHub link, and derived addresses. Funded/active addresses sort first (URGENT).
+4. **Export TXT** — full details (secrets included). iOS share sheet / download / copy. **Delete the file after patching.**
 
-**Export TXT** writes `addresses.txt` (addresses only, one per line). On iPhone it opens the share sheet; otherwise it downloads or copies.
+## Limits
 
-## What it finds
-
-Bitcoin WIF and mini keys, BIP39 mnemonics (12 to 24 words, with a nearby labelled passphrase), Electrum v2 seeds, Ethereum hex keys and encrypted keystores (never decrypted), Solana keypairs (base58 and JSON arrays), BIP32/49/84/86 extended keys (`xprv`, `yprv`, `zprv` and the public forms), and watch-only addresses. It derives BTC (legacy, nested SegWit, native SegWit, Taproot), ETH and SOL addresses. Nothing is signed or broadcast.
-
-## Privacy and secrets
-
-- Secrets are held in memory only while scanning, then dropped. Results and the TXT export contain public addresses only.
-- No API key is shipped in this app. Public GitHub fetches use the unauthenticated API (rate limited). Private repos are skipped.
-- Balance checks use public endpoints (mempool.space / blockstream.info, publicnode for Ethereum and Solana).
+- Scans the **default-branch tip only**, not full git history. Secrets removed from HEAD can still live in older commits.
+- Without a token, GitHub’s unauthenticated rate limit applies; the app waits on `Retry-After` / `X-RateLimit-Reset` and resumes.
+- Secrets never leave the browser. Only derived **public addresses** are sent to public explorers for balance checks.
 
 ## Develop
 
 ```
-npm ci
-npm test
-npm run build   # static build into dist/
+npm ci && npm test && npm run build
 ```
 
-GitHub Actions (`.github/workflows/pages.yml`) tests, builds and deploys to GitHub Pages on every push to `main`.
+GitHub Actions deploys `dist/` to Pages on push to `main`.
